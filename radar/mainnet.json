@@ -1,28 +1,28 @@
 {
   "network": "mainnet",
   "chainId": "qorechain-vladi",
-  "scannedAt": "2026-12-05T10:04:30.081Z",
-  "durationMs": 6328,
-  "accounts": 14853,
-  "notExposedYet": 14565,
-  "exposed": 288,
-  "scanned": 288,
+  "scannedAt": "2026-12-05T22:30:49.955Z",
+  "durationMs": 2047,
+  "accounts": 14856,
+  "notExposedYet": 14554,
+  "exposed": 302,
+  "scanned": 302,
   "levels": {
-    "sealed": 280,
+    "sealed": 294,
     "scoped": 0,
     "open": 0,
     "takeover": 8,
     "unknown": 0
   },
-  "pqcRegistered": 280,
-  "possessionProven": 61,
+  "pqcRegistered": 294,
+  "possessionProven": 74,
   "kemKeys": 0,
   "liveWindows": 0,
   "agentAccounts": 0,
   "failed": 0,
   "valueAtRiskUqor": "59995281",
   "valueBehindOpenWindowsUqor": "0",
-  "valueSealedUqor": "1450859103353853",
+  "valueSealedUqor": "3544829282527590",
   "history": [
     {
       "at": "2026-11-16T21:52:11.243Z",
@@ -389,6 +389,18 @@
       "exposed": 288,
       "levels": {
         "sealed": 280,
+        "scoped": 0,
+        "open": 0,
+        "takeover": 8,
+        "unknown": 0
+      },
+      "valueAtRiskUqor": "59995281"
+    },
+    {
+      "at": "2026-12-05T22:30:49.955Z",
+      "exposed": 302,
+      "levels": {
+        "sealed": 294,
         "scoped": 0,
         "open": 0,
         "takeover": 8,
