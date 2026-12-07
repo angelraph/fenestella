@@ -11,12 +11,17 @@ on:
 permissions:
   contents: write
 
+# One scan at a time: a slow scan finishes and publishes before the next starts.
+concurrency:
+  group: radar-scan
+  cancel-in-progress: false
+
 jobs:
   scan:
     runs-on: ubuntu-latest
-    # Testnet has grown past 5,000 accounts and its RPC throttles busy readers:
-    # one pass now takes ~37 minutes, so leave room for the slower retry passes.
-    timeout-minutes: 150
+    # Testnet keeps growing and its RPC throttles busy readers: a full scan took
+    # 1h37m on 6 Dec. Leave plenty of room, under the 6-hour schedule.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
