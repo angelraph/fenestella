@@ -1,28 +1,28 @@
 {
   "network": "testnet",
   "chainId": "qorechain-diana",
-  "scannedAt": "2026-12-08T04:12:29.359Z",
-  "durationMs": 5770095,
-  "accounts": 27596,
-  "notExposedYet": 14545,
-  "exposed": 13051,
-  "scanned": 13051,
+  "scannedAt": "2026-12-08T20:44:53.600Z",
+  "durationMs": 5959868,
+  "accounts": 27614,
+  "notExposedYet": 14553,
+  "exposed": 13061,
+  "scanned": 13061,
   "levels": {
-    "sealed": 6423,
-    "scoped": 30,
-    "open": 5,
-    "takeover": 6593,
+    "sealed": 6422,
+    "scoped": 32,
+    "open": 13,
+    "takeover": 6594,
     "unknown": 0
   },
-  "pqcRegistered": 6458,
-  "possessionProven": 4925,
-  "kemKeys": 1580,
-  "liveWindows": 35,
-  "agentAccounts": 184,
+  "pqcRegistered": 6467,
+  "possessionProven": 4932,
+  "kemKeys": 1586,
+  "liveWindows": 45,
+  "agentAccounts": 186,
   "failed": 0,
-  "valueAtRiskUqor": "25898879324",
-  "valueBehindOpenWindowsUqor": "29671456",
-  "valueSealedUqor": "84828696682031784",
+  "valueAtRiskUqor": "26150459157",
+  "valueBehindOpenWindowsUqor": "30432597",
+  "valueSealedUqor": "84827156863817174",
   "history": [
     {
       "at": "2026-11-16T21:52:06.560Z",
@@ -455,6 +455,18 @@
         "unknown": 0
       },
       "valueAtRiskUqor": "25898879324"
+    },
+    {
+      "at": "2026-12-08T20:44:53.600Z",
+      "exposed": 13061,
+      "levels": {
+        "sealed": 6422,
+        "scoped": 32,
+        "open": 13,
+        "takeover": 6594,
+        "unknown": 0
+      },
+      "valueAtRiskUqor": "26150459157"
     }
   ]
 }
