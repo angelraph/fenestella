@@ -5,6 +5,13 @@ name: Autopay round
 # autopay with a post-quantum-signed permission, that the vault allows and
 # that the agent's AI approves. If the CRON_SECRET repository secret is set,
 # it is sent along (and the route then requires it).
+#
+# QoreChain's public testnet RPC sometimes answers "too many concurrent
+# requests" (HTTP 503). A busy node is not a failed round, so the job tries
+# again, up to 3 times. It waits 11 minutes between tries because the route
+# allows one round every 10 minutes, and a failed try still uses that slot:
+# an earlier retry would only be told "skipped". Paying twice is not possible:
+# the vault refuses a bill that is already paid (AlreadyPaid).
 on:
   schedule:
     - cron: "17 */2 * * *"
@@ -13,7 +20,7 @@ on:
 jobs:
   round:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 45
     steps:
       - name: Ask the agent to run its round
         env:
@@ -21,7 +28,14 @@ jobs:
         run: |
           auth=()
           if [ -n "$CRON_SECRET" ]; then auth=(-H "Authorization: Bearer $CRON_SECRET"); fi
-          code=$(curl -s -o round.json -w "%{http_code}" -m 300 "${auth[@]}" https://fenestella.vercel.app/api/agent/autopay)
-          echo "HTTP $code"
-          head -c 4000 round.json; echo
-          test "$code" = "200"
+          for try in 1 2 3; do
+            code=$(curl -s -o round.json -w "%{http_code}" -m 300 "${auth[@]}" https://fenestella.vercel.app/api/agent/autopay || true)
+            echo "Try $try: HTTP $code"
+            head -c 4000 round.json 2>/dev/null; echo
+            if [ "$code" = "200" ]; then exit 0; fi
+            # Only a busy or unreachable server is worth another try.
+            case "$code" in 5*|429|000) ;; *) exit 1 ;; esac
+            if [ "$try" -lt 3 ]; then echo "Server busy; trying again in 11 minutes."; sleep 660; fi
+          done
+          echo "Still failing after 3 tries."
+          exit 1
