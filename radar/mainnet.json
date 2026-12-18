@@ -1,8 +1,8 @@
 {
   "network": "mainnet",
   "chainId": "qorechain-vladi",
-  "scannedAt": "2026-12-18T07:39:25.622Z",
-  "durationMs": 17882,
+  "scannedAt": "2026-12-18T15:08:20.570Z",
+  "durationMs": 10858,
   "accounts": 15657,
   "notExposedYet": 14602,
   "exposed": 1055,
@@ -22,7 +22,7 @@
   "failed": 0,
   "valueAtRiskUqor": "59995281",
   "valueBehindOpenWindowsUqor": "0",
-  "valueSealedUqor": "3544432890443020",
+  "valueSealedUqor": "3544432941891335",
   "history": [
     {
       "at": "2026-11-16T21:52:11.243Z",
@@ -638,6 +638,18 @@
     },
     {
       "at": "2026-12-18T07:39:25.622Z",
+      "exposed": 1055,
+      "levels": {
+        "sealed": 1047,
+        "scoped": 0,
+        "open": 0,
+        "takeover": 8,
+        "unknown": 0
+      },
+      "valueAtRiskUqor": "59995281"
+    },
+    {
+      "at": "2026-12-18T15:08:20.570Z",
       "exposed": 1055,
       "levels": {
         "sealed": 1047,
