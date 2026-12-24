@@ -1,6 +1,6 @@
 {
   "name": "@fenestella/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fenestella for AI agents: check what a stolen QoreChain key could do, read the Q-Day radar, and pay bills from an AgentVault on a leash the chain enforces.",
   "license": "MIT",
   "type": "module",
@@ -19,8 +19,8 @@
   "dependencies": {
     "@fenestella/connect": "^0.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@qorechain/evm": "^0.14.0",
-    "@qorechain/sdk": "^0.14.0",
+    "@qorechain/evm": "^0.17.1",
+    "@qorechain/sdk": "^0.17.1",
     "viem": "^2.57.19",
     "zod": "^4.0.0"
   },

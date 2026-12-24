@@ -8,8 +8,8 @@
  *
  * Uses a throwaway account that already linked the agent (default demo3).
  */
-import { fetchAuthNonce, msg, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
-import { encodeFunctionData, keccak256, toBytes, toFunctionSelector, type Hex } from "viem";
+import { fetchAuthNonce, msg, resolveAuthorizationForm, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
+import { encodeFunctionData, hexToBytes, keccak256, toBytes, toFunctionSelector, type Hex } from "viem";
 import deployments from "../deployments.testnet.json";
 import { readAccount } from "../lib/chain/read";
 import { executionFailures, waitForTx } from "../lib/chain/tx";
@@ -60,11 +60,12 @@ const r1 = await owner.signAndBroadcast(
 ok(`rule updated (${r1.txHash})`);
 
 async function relay(to: Hex, valueUqor: bigint, data: Hex | undefined, memo: string) {
-  const [digestVersion, nonce] = await Promise.all([
+  const [digestVersion, authorizationForm, nonce] = await Promise.all([
     resolveEvmAuthDigestVersion({ rest: net.rest }),
+    resolveAuthorizationForm({ rest: net.rest, scheme: "secp256k1", pubkey: hexToBytes(agentAddress(agentKey) as Hex) }),
     fetchAuthNonce({ rest: net.rest, address: owner.address, pubkey: agent }),
   ]);
-  const m = await agentExecuteEvm({ agentPrivateKey: agentKey, account: owner.address, relayer: relayer.address, chainId: net.chainId, to, valueUqor, data, nonce: nonce.nonce, digestVersion });
+  const m = await agentExecuteEvm({ agentPrivateKey: agentKey, account: owner.address, relayer: relayer.address, chainId: net.chainId, to, valueUqor, data, nonce: nonce.nonce, digestVersion, authorizationForm });
   const sent = await relayer.signAndBroadcast([m], memo);
   const tx = await waitForTx(net.rest, sent.txHash);
   return { hash: sent.txHash, refused: executionFailures(tx)[0]?.attributes.reason ?? null };

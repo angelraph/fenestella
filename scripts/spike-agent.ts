@@ -13,8 +13,8 @@
  *   2. "send the whole balance to an outside address" is refused;
  *   3. a call to any other contract is refused.
  */
-import { fetchAuthNonce, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
-import { decodeEventLog, encodeFunctionData, parseAbi, parseEther, type Hex } from "viem";
+import { fetchAuthNonce, resolveAuthorizationForm, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
+import { decodeEventLog, encodeFunctionData, hexToBytes, parseAbi, parseEther, type Hex } from "viem";
 import { readAccount } from "../lib/chain/read";
 import { executionFailures, waitForTx } from "../lib/chain/tx";
 import { agentAddress, agentExecuteEvm, BILLS_ABI, createAbstractAccountMessage, linkAgentMessages, payCalldata } from "../lib/agent/leash";
@@ -76,6 +76,7 @@ async function main() {
   ok(`bill #${billId} created (${createHash})`);
 
   const digestVersion = await resolveEvmAuthDigestVersion({ rest: net.rest });
+  const authorizationForm = await resolveAuthorizationForm({ rest: net.rest, scheme: "secp256k1", pubkey: hexToBytes(agentAddress(agentKey) as Hex) });
   const nonceOf = async () => (await fetchAuthNonce({ rest: net.rest, address: owner.address, pubkey: agent })).nonce;
   info(`digest ${digestVersion}, agent nonce ${await nonceOf()}`);
 
@@ -83,7 +84,7 @@ async function main() {
   const ownerBefore = BigInt((await readAccount("testnet", owner.address)).balanceUqor);
   const payMsg = await agentExecuteEvm({
     agentPrivateKey: agentKey, account: owner.address, relayer: relayer.address, chainId: net.chainId,
-    to: BILLS, valueUqor: 500_000n, data: payCalldata(billId), nonce: await nonceOf(), digestVersion,
+    to: BILLS, valueUqor: 500_000n, data: payCalldata(billId), nonce: await nonceOf(), digestVersion, authorizationForm,
   });
   const paid = await relay(relayer, payMsg, "fenestella agent: pay bill");
   const bill = await publicClient.readContract({ address: BILLS, abi: BILLS_ABI, functionName: "billOf", args: [billId] });
@@ -96,7 +97,7 @@ async function main() {
   step(6, "Attack: send the whole balance to an outside address");
   const drain = await agentExecuteEvm({
     agentPrivateKey: agentKey, account: owner.address, relayer: relayer.address, chainId: net.chainId,
-    to: "0x000000000000000000000000000000000000dEaD", valueUqor: ownerAfter - 1_000_000n, nonce: await nonceOf(), digestVersion,
+    to: "0x000000000000000000000000000000000000dEaD", valueUqor: ownerAfter - 1_000_000n, nonce: await nonceOf(), digestVersion, authorizationForm,
   });
   const d = await relay(relayer, drain, "fenestella agent: drain attempt");
   if (d.failed.length > 0) ok(`refused by the chain (${d.hash}): ${JSON.stringify(d.failed[0].attributes).slice(0, 220)}`);
@@ -106,7 +107,7 @@ async function main() {
   const transfer = encodeFunctionData({ abi: parseAbi(["function transfer(address,uint256) returns (bool)"]), functionName: "transfer", args: ["0x000000000000000000000000000000000000dEaD", 1n] });
   const other = await agentExecuteEvm({
     agentPrivateKey: agentKey, account: owner.address, relayer: relayer.address, chainId: net.chainId,
-    to: FUSD, data: transfer, nonce: await nonceOf(), digestVersion,
+    to: FUSD, data: transfer, nonce: await nonceOf(), digestVersion, authorizationForm,
   });
   const o = await relay(relayer, other, "fenestella agent: off-list call");
   if (o.failed.length > 0) ok(`refused by the chain (${o.hash}): ${JSON.stringify(o.failed[0].attributes).slice(0, 220)}`);

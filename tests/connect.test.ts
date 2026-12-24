@@ -123,6 +123,12 @@ describe("chain messages", () => {
   it("refuses to build an out-of-bounds window", () => {
     expect(() => openWindowMessage(sender, { ...base, maxTxs: 5000 })).toThrow();
   });
+
+  it("still builds a wide-open window when the user chose one", () => {
+    const m = openWindowMessage(sender, base);
+    expect(m.typeUrl).toBe("/qorechain.pqc.v1.MsgOpenEVMWindow");
+    expect(m.value).not.toHaveProperty("unscoped");
+  });
 });
 
 describe("format and presets", () => {

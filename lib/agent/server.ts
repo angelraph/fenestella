@@ -1,7 +1,7 @@
 import "server-only";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { fetchAuthNonce, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
+import { fetchAuthNonce, resolveAuthorizationForm, resolveEvmAuthDigestVersion } from "@qorechain/sdk";
 import { recipientOf, sealKeysFromSeed } from "@qorechain/qoreseal";
 import { BaseError, ContractFunctionRevertedError, concat, createPublicClient, createWalletClient, decodeFunctionData, http, keccak256, parseAbiItem, parseTransaction, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -369,8 +369,9 @@ async function relayAgentCall(owner: string, to: Hex, valueUqor: bigint, data: H
   const { agentKey: master, relayer } = await keys();
   const agentKey = agentKeyFor(master, owner);
   const agent = agentAddress(agentKey);
-  const [digestVersion, nonce] = await Promise.all([
+  const [digestVersion, authorizationForm, nonce] = await Promise.all([
     resolveEvmAuthDigestVersion({ rest: net.rest }),
+    resolveAuthorizationForm({ rest: net.rest, scheme: "secp256k1", pubkey: fromHex(agent.slice(2)) }),
     fetchAuthNonce({ rest: net.rest, address: owner, pubkey: agent }),
   ]);
   if (!nonce.linked) throw new MandateError("This account has not linked the Fenestella agent, or has revoked it.");
@@ -384,6 +385,7 @@ async function relayAgentCall(owner: string, to: Hex, valueUqor: bigint, data: H
     data,
     nonce: nonce.nonce,
     digestVersion,
+    authorizationForm,
   });
   const sent = await relayer.signAndBroadcast([m], memo);
   const tx = await waitForTx(net.rest, sent.txHash);
@@ -707,16 +709,26 @@ export async function relayOwnAgentPayment(input: {
   digestVersion: "v1" | "v2";
   signature: Hex;
 }): Promise<{ tx: string | null; refused: string | null; refusedInWords: string | null }> {
-  const { evmAuthSignBytes, evmAuthSignBytesV2, executeEvmMsg } = await import("@qorechain/sdk");
+  const { executeEvmMsg } = await import("@qorechain/sdk");
+  const { agentCallSignBytes } = await import("./authorization");
   const { recoverMessageAddress, hexToBytes, bytesToHex } = await import("viem");
   const { relayer } = await keys();
   const owner = await readAccount("testnet", input.owner);
   const data = payBillCalldata(input.billId);
   const pubkey = hexToBytes(input.agent);
-  const fields = { chainId: net.chainId, account: owner.address.cosmos, pubkey, to: VAULT, value: "0", data: hexToBytes(data), nonce: input.nonce };
-  const digest = input.digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: input.gasLimit }) : evmAuthSignBytes(fields);
-  const signer = await recoverMessageAddress({ message: { raw: bytesToHex(digest) }, signature: input.signature });
-  if (signer.toLowerCase() !== input.agent.toLowerCase()) throw new MandateError("The signature is not from the agent key named in the request.");
+  const call = {
+    chainId: net.chainId, account: owner.address.cosmos, agent: input.agent, to: VAULT, value: "0", data,
+    gasLimit: input.gasLimit, nonce: input.nonce, digestVersion: input.digestVersion,
+  };
+  const form = await resolveAuthorizationForm({ rest: net.rest, scheme: "secp256k1", pubkey });
+  const signedBy = async (f: typeof form) =>
+    (await recoverMessageAddress({ message: { raw: bytesToHex(agentCallSignBytes(call, f)) }, signature: input.signature })).toLowerCase() === input.agent.toLowerCase();
+  if (!(await signedBy(form))) {
+    if (form === "readable" && (await signedBy("digest"))) {
+      throw new MandateError("QoreChain now asks agent keys to sign a readable authorization, and this agent signed the older form. Update it: npx -y @fenestella/mcp@latest");
+    }
+    throw new MandateError("The signature is not from the agent key named in the request.");
+  }
 
   const [current, chainDigest] = await Promise.all([
     fetchAuthNonce({ rest: net.rest, address: owner.address.cosmos, pubkey: input.agent }),

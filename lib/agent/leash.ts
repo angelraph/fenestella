@@ -4,6 +4,7 @@ import {
   msg,
   revokeAuthenticatorMsg,
   signAuthenticatorLinkEip191,
+  type AuthorizationForm,
 } from "@qorechain/sdk";
 import { encodeFunctionData, hexToBytes, parseAbi, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -145,6 +146,8 @@ export async function agentExecuteEvm(opts: {
   gasLimit?: number;
   nonce: bigint;
   digestVersion: "v1" | "v2";
+  /** What the network asks the key to sign; read it with resolveAuthorizationForm. */
+  authorizationForm: AuthorizationForm;
 }): Promise<ChainMessage> {
   const address = agentAddress(opts.agentPrivateKey);
   return (await buildMetaMaskExecuteEvm({
@@ -159,6 +162,7 @@ export async function agentExecuteEvm(opts: {
     gasLimit: opts.gasLimit ?? 200_000,
     nonce: opts.nonce,
     digestVersion: opts.digestVersion,
+    authorizationForm: opts.authorizationForm,
   })) as ChainMessage;
 }
 

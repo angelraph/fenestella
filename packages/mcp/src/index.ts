@@ -20,7 +20,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { createPublicClient, concat, http, keccak256, parseAbiItem, toBytes, bytesToHex, hexToBytes, isHex, toHex, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { evmAuthSignBytes, evmAuthSignBytesV2, fetchAuthNonce, resolveEvmAuthDigestVersion, signAuthenticatorLinkEip191 } from "@qorechain/sdk";
+import { fetchAuthNonce, resolveAuthorizationForm, resolveEvmAuthDigestVersion, signAuthenticatorLinkEip191 } from "@qorechain/sdk";
 import { precompiles } from "@qorechain/evm";
 import { validateWindowSpec } from "@fenestella/connect";
 import { encodeRequestLink } from "../../../lib/request-link";
@@ -28,9 +28,10 @@ import { readAccount } from "../../../lib/chain/read";
 import { assessExposure } from "../../../lib/exposure";
 import { NETWORKS, type NetworkId } from "../../../lib/networks";
 import { uqorToQor, blocksToDuration } from "../../../lib/format";
+import { agentCallSignBytes } from "../../../lib/agent/authorization";
 import { NATIVE, PAY_BILL_SELECTOR, VAULT, VAULT_ABI, VAULT_FROM_BLOCK, payBillCalldata } from "../../../lib/agent/vault";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const SITE = (process.env.FENESTELLA_URL ?? "https://fenestella.vercel.app").replace(/\/$/, "");
 const RADAR = "https://raw.githubusercontent.com/angelraph/fenestella/radar-data/radar";
 const AQOR_PER_UQOR = 1_000_000_000_000n;
@@ -369,15 +370,15 @@ export function createServer() {
         const refusal = await vaultRefusal(o.evm, id);
         if (refusal) return text(`Not sent: the vault would refuse it, ${WORDS[refusal] ?? refusal} (${refusal}). No fee spent.`);
 
-        const [nonce, digestVersion] = await Promise.all([
+        const [nonce, digestVersion, form] = await Promise.all([
           fetchAuthNonce({ rest: testnet.rest, address: o.cosmos, pubkey: agent.address }),
           resolveEvmAuthDigestVersion({ rest: testnet.rest }),
+          resolveAuthorizationForm({ rest: testnet.rest, scheme: "secp256k1", pubkey: hexToBytes(agent.address) }),
         ]);
         if (!nonce.linked) return text(`This agent is not linked to ${o.cosmos} (or was revoked). Use link_agent first.`);
         const data = payBillCalldata(id);
-        const fields = { chainId: testnet.chainId, account: o.cosmos, pubkey: hexToBytes(agent.address), to: VAULT, value: "0", data: hexToBytes(data), nonce: nonce.nonce };
-        const digest = digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: GAS_LIMIT }) : evmAuthSignBytes(fields);
-        const signature = await agent.signMessage({ message: { raw: bytesToHex(digest) } });
+        const call = { chainId: testnet.chainId, account: o.cosmos, agent: agent.address, to: VAULT, value: "0", data, gasLimit: GAS_LIMIT, nonce: nonce.nonce, digestVersion };
+        const signature = await agent.signMessage({ message: { raw: bytesToHex(agentCallSignBytes(call, form)) } });
 
         const res = await fetch(`${SITE}/api/agent/relay`, {
           method: "POST",

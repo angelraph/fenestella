@@ -5,9 +5,9 @@ import { randomBytes } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { createPublicClient, concat, http, keccak256 as keccak2562, parseAbiItem, toBytes as toBytes2, bytesToHex, hexToBytes, isHex, toHex } from "viem";
+import { createPublicClient, concat, http, keccak256 as keccak2562, parseAbiItem, toBytes as toBytes2, bytesToHex, hexToBytes as hexToBytes2, isHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { evmAuthSignBytes, evmAuthSignBytesV2, fetchAuthNonce, resolveEvmAuthDigestVersion, signAuthenticatorLinkEip191 } from "@qorechain/sdk";
+import { fetchAuthNonce, resolveAuthorizationForm, resolveEvmAuthDigestVersion, signAuthenticatorLinkEip191 } from "@qorechain/sdk";
 import { precompiles } from "@qorechain/evm";
 
 // ../connect/src/spec.ts
@@ -515,6 +515,20 @@ function describeRule(r) {
   return parts.length > 0 ? `rule "${r.id}" (${parts.join("; ")})` : `rule "${r.id}"`;
 }
 
+// ../../lib/agent/authorization.ts
+import { authorizationText, evmAuthorizationView, evmAuthSignBytes, evmAuthSignBytesV2 } from "@qorechain/sdk";
+import { hexToBytes } from "viem";
+function agentCallDigest(c) {
+  const fields = { chainId: c.chainId, account: c.account, pubkey: hexToBytes(c.agent), to: c.to, value: c.value, data: hexToBytes(c.data), nonce: c.nonce };
+  return c.digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: c.gasLimit }) : evmAuthSignBytes(fields);
+}
+function agentCallSignBytes(c, form) {
+  const digest = agentCallDigest(c);
+  if (form === "digest") return digest;
+  const view = evmAuthorizationView({ to: c.to, value: c.value, data: hexToBytes(c.data), gasLimit: c.gasLimit, nonce: c.nonce });
+  return new TextEncoder().encode(authorizationText({ view, chainId: c.chainId, account: c.account, digest }));
+}
+
 // ../../lib/agent/vault.ts
 import { encodeAbiParameters, encodeFunctionData, encodePacked, keccak256, parseAbi, toBytes, toFunctionSelector } from "viem";
 
@@ -607,7 +621,7 @@ function payBillCalldata(id) {
 }
 
 // src/index.ts
-var VERSION = "0.1.0";
+var VERSION = "0.1.1";
 var SITE = (process.env.FENESTELLA_URL ?? "https://fenestella.vercel.app").replace(/\/$/, "");
 var RADAR = "https://raw.githubusercontent.com/angelraph/fenestella/radar-data/radar";
 var AQOR_PER_UQOR = 1000000000000n;
@@ -917,15 +931,15 @@ The link carries only the agent's public address and its proof that it holds the
         if (bill.owner.toLowerCase() !== o.evm) return text(`Bill #${billId} is not addressed to ${o.cosmos}. Not paying.`);
         const refusal = await vaultRefusal(o.evm, id);
         if (refusal) return text(`Not sent: the vault would refuse it, ${WORDS[refusal] ?? refusal} (${refusal}). No fee spent.`);
-        const [nonce, digestVersion] = await Promise.all([
+        const [nonce, digestVersion, form] = await Promise.all([
           fetchAuthNonce({ rest: testnet.rest, address: o.cosmos, pubkey: agent.address }),
-          resolveEvmAuthDigestVersion({ rest: testnet.rest })
+          resolveEvmAuthDigestVersion({ rest: testnet.rest }),
+          resolveAuthorizationForm({ rest: testnet.rest, scheme: "secp256k1", pubkey: hexToBytes2(agent.address) })
         ]);
         if (!nonce.linked) return text(`This agent is not linked to ${o.cosmos} (or was revoked). Use link_agent first.`);
         const data = payBillCalldata(id);
-        const fields = { chainId: testnet.chainId, account: o.cosmos, pubkey: hexToBytes(agent.address), to: VAULT, value: "0", data: hexToBytes(data), nonce: nonce.nonce };
-        const digest = digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: GAS_LIMIT }) : evmAuthSignBytes(fields);
-        const signature = await agent.signMessage({ message: { raw: bytesToHex(digest) } });
+        const call = { chainId: testnet.chainId, account: o.cosmos, agent: agent.address, to: VAULT, value: "0", data, gasLimit: GAS_LIMIT, nonce: nonce.nonce, digestVersion };
+        const signature = await agent.signMessage({ message: { raw: bytesToHex(agentCallSignBytes(call, form)) } });
         const res = await fetch(`${SITE}/api/agent/relay`, {
           method: "POST",
           headers: { "content-type": "application/json" },
