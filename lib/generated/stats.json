@@ -1,11 +1,11 @@
 {
-  "unitTests": 97,
+  "unitTests": 111,
   "unitByFile": {
     "authorization": 5,
     "autopay": 16,
     "connect": 26,
     "exposure": 18,
-    "guard": 14,
+    "guard": 28,
     "policy": 9,
     "request-link": 4,
     "stats": 5
