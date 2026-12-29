@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { createPublicClient, concat, http, keccak256 as keccak2562, parseAbiItem, toBytes as toBytes2, bytesToHex, hexToBytes as hexToBytes2, isHex, toHex } from "viem";
+import { createPublicClient, concat, http, keccak256 as keccak2562, toBytes as toBytes2, bytesToHex, hexToBytes as hexToBytes2, isHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { fetchAuthNonce, resolveAuthorizationForm, resolveEvmAuthDigestVersion, signAuthenticatorLinkEip191 } from "@qorechain/sdk";
 import { precompiles } from "@qorechain/evm";
@@ -515,20 +515,6 @@ function describeRule(r) {
   return parts.length > 0 ? `rule "${r.id}" (${parts.join("; ")})` : `rule "${r.id}"`;
 }
 
-// ../../lib/agent/authorization.ts
-import { authorizationText, evmAuthorizationView, evmAuthSignBytes, evmAuthSignBytesV2 } from "@qorechain/sdk";
-import { hexToBytes } from "viem";
-function agentCallDigest(c) {
-  const fields = { chainId: c.chainId, account: c.account, pubkey: hexToBytes(c.agent), to: c.to, value: c.value, data: hexToBytes(c.data), nonce: c.nonce };
-  return c.digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: c.gasLimit }) : evmAuthSignBytes(fields);
-}
-function agentCallSignBytes(c, form) {
-  const digest = agentCallDigest(c);
-  if (form === "digest") return digest;
-  const view = evmAuthorizationView({ to: c.to, value: c.value, data: hexToBytes(c.data), gasLimit: c.gasLimit, nonce: c.nonce });
-  return new TextEncoder().encode(authorizationText({ view, chainId: c.chainId, account: c.account, digest }));
-}
-
 // ../../lib/agent/vault.ts
 import { encodeAbiParameters, encodeFunctionData, encodePacked, keccak256, parseAbi, toBytes, toFunctionSelector } from "viem";
 
@@ -620,8 +606,68 @@ function payBillCalldata(id) {
   return encodeFunctionData({ abi: VAULT_ABI, functionName: "payBill", args: [id] });
 }
 
+// ../../lib/agent/bills.ts
+var BILL_PAGE = 50;
+var LANES = 4;
+function vaultReader(client2) {
+  const c = client2;
+  return {
+    count: () => c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: "billCount" }),
+    bill: (id) => c.readContract({ address: VAULT, abi: VAULT_ABI, functionName: "billOf", args: [id] })
+  };
+}
+async function inLanes(items, lanes, work) {
+  const out = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(lanes, items.length) }, lane));
+  return out;
+}
+async function readFacts(reader, from, to) {
+  const ids = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  return Promise.all(
+    ids.map(async (id) => {
+      const b = await reader.bill(BigInt(id));
+      return { id: String(id), owner: b.owner.toLowerCase(), payee: b.payee.toLowerCase() };
+    })
+  );
+}
+async function allFacts(reader, fullPage = (from, to) => readFacts(reader, from, to)) {
+  const count = Number(await reader.count());
+  const pages = [];
+  for (let from = 0; from < count; from += BILL_PAGE) pages.push([from, Math.min(from + BILL_PAGE, count) - 1]);
+  const read = await inLanes(pages, LANES, ([from, to]) => to - from + 1 === BILL_PAGE ? fullPage(from, to) : readFacts(reader, from, to));
+  return read.flat();
+}
+async function billsOfOwner(reader, owner, fullPage) {
+  const mine = (await allFacts(reader, fullPage)).filter((f) => f.owner === owner.toLowerCase()).reverse();
+  return inLanes(mine, BILL_PAGE, async (f) => {
+    const b = await reader.bill(BigInt(f.id));
+    return { ...f, amount: b.amount, paid: b.paid };
+  });
+}
+
+// ../../lib/agent/authorization.ts
+import { authorizationText, evmAuthorizationView, evmAuthSignBytes, evmAuthSignBytesV2 } from "@qorechain/sdk";
+import { hexToBytes } from "viem";
+function agentCallDigest(c) {
+  const fields = { chainId: c.chainId, account: c.account, pubkey: hexToBytes(c.agent), to: c.to, value: c.value, data: hexToBytes(c.data), nonce: c.nonce };
+  return c.digestVersion === "v2" ? evmAuthSignBytesV2({ ...fields, gasLimit: c.gasLimit }) : evmAuthSignBytes(fields);
+}
+function agentCallSignBytes(c, form) {
+  const digest = agentCallDigest(c);
+  if (form === "digest") return digest;
+  const view = evmAuthorizationView({ to: c.to, value: c.value, data: hexToBytes(c.data), gasLimit: c.gasLimit, nonce: c.nonce });
+  return new TextEncoder().encode(authorizationText({ view, chainId: c.chainId, account: c.account, digest }));
+}
+
 // src/index.ts
-var VERSION = "0.1.1";
+var VERSION = "0.1.2";
 var SITE = (process.env.FENESTELLA_URL ?? "https://fenestella.vercel.app").replace(/\/$/, "");
 var RADAR = "https://raw.githubusercontent.com/angelraph/fenestella/radar-data/radar";
 var AQOR_PER_UQOR = 1000000000000n;
@@ -634,7 +680,7 @@ var client = createPublicClient({
     nativeCurrency: { name: "QOR", symbol: "QOR", decimals: 18 },
     rpcUrls: { default: { http: [testnet.evmRpc] } }
   },
-  transport: http(testnet.evmRpc)
+  transport: http(testnet.evmRpc, { batch: { batchSize: BILL_PAGE, wait: 5 }, retryCount: 5, retryDelay: 300, timeout: 15e3 })
 });
 function masterKey() {
   const k = process.env.FENESTELLA_AGENT_KEY?.trim();
@@ -666,23 +712,9 @@ async function ownerOf(address) {
   const t = await readAccount("testnet", address);
   return { cosmos: t.address.cosmos, evm: t.address.evm, truth: t };
 }
-var BILL_CREATED = parseAbiItem(
-  "event BillCreated(uint256 indexed id, address indexed owner, address indexed payee, address token, uint256 amount, bytes32 memoHash)"
-);
 async function billsOf(ownerEvm) {
-  const head = await client.getBlockNumber();
-  const ids = /* @__PURE__ */ new Set();
-  const spans = [];
-  for (let from = VAULT_FROM_BLOCK; from <= head; from += 10000n) spans.push([from, from + 9999n < head ? from + 9999n : head]);
-  for (let i = 0; i < spans.length; i += 6) {
-    const batch = await Promise.all(
-      spans.slice(i, i + 6).map(([fromBlock, toBlock]) => client.getLogs({ address: VAULT, event: BILL_CREATED, args: { owner: ownerEvm }, fromBlock, toBlock }))
-    );
-    for (const logs of batch) for (const l of logs) if (l.args.id !== void 0) ids.add(l.args.id);
-  }
-  const sorted = [...ids].sort((a, b) => a < b ? 1 : -1);
-  const bills = await Promise.all(sorted.map((id) => client.readContract({ address: VAULT, abi: VAULT_ABI, functionName: "billOf", args: [id] })));
-  return bills.map((b, i) => ({ id: sorted[i].toString(), payee: b.payee.toLowerCase(), amountQor: qor(b.amount), amountUqor: (b.amount / AQOR_PER_UQOR).toString(), paid: b.paid }));
+  const bills = await billsOfOwner(vaultReader(client), ownerEvm);
+  return bills.map((b) => ({ id: b.id, payee: b.payee, amountQor: qor(b.amount), amountUqor: (b.amount / AQOR_PER_UQOR).toString(), paid: b.paid }));
 }
 async function vaultOf(ownerEvm) {
   const day = BigInt(Math.floor(Date.now() / 864e5));

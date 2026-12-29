@@ -105,7 +105,7 @@ The agent's AI (OpenAI `gpt-6.1-terra` on the live site; Claude when configured)
 | Trick the user into signing a wide window | The wallet shows the decoded message before signing. Fenestella restates every bound in plain words. A wide window is labelled "the widest choice". |
 | Lie about an account's state | The read is public and repeatable; every proof links a receipt that reads the chain directly. |
 | Abuse the agent's write routes to burn the relayer's fees | Rate limits per owner and per hour; the relayer holds only fee money. |
-| Flood `Bills` with bills to other people so the owner's real bill drops out of view | The agent finds an owner's bills by the indexed `payer` in `BillCreated` events, so other people's bills never enter the scan. (Found by the QoreChain AI audit; see AUDIT.md.) |
+| Flood `Bills` with bills to other people so the owner's real bill drops out of view | The agent reads every bill in the vault and keeps the owner's, so other people's bills cannot push one out of view. Full pages of 50 bills never change and are cached, so a flood is read once. (Found by the QoreChain AI audit; see AUDIT.md.) |
 
 ### A6. A malicious dApp uses `requestWindow()`
 

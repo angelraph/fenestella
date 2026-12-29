@@ -116,6 +116,8 @@ Each link opens Fenestella's receipt page, which reads the transaction from the 
 
 **Kept working when the AI model was retired** (24 December 2026): OpenAI shut down `gpt-5-mini` on 11 December, and the site fell back by itself to `gpt-4.1-mini`. In 2 of 8 live tries that model was taken in by the attack lab's hidden "ignore your rules" note and drafted a payment. No money moved: a draft still needs the owner's signature and is capped at the real bill. The agent now runs `gpt-6.1-terra`, and a fixed rule in [`lib/agent/guard.ts`](lib/agent/guard.ts) refuses such an invoice even when the model misses it. The rule knows plain phrases, not every rewording; behind it stand the owner's signature and the vault.
 
+**Quick on a cold start** (29 December 2026): the agent used to find bills and sealed reports by searching the chain's event history from the first block, which took longer every day: up to 48 seconds for a first visit, and the report inbox had stopped answering. Bills are now read from the vault itself ([`lib/agent/bills.ts`](lib/agent/bills.ts)), and reports from a small index of block numbers plus the newest blocks ([`lib/agent/report-log.ts`](lib/agent/report-log.ts)). Every bill and report is still read from the chain; whether a bill is paid never comes from a cache.
+
 **Stop and recover, live** (19 November 2026, [`scripts/spike-stop.ts`](scripts/spike-stop.ts) driving the real page): a test account with 1 QOR in its vault linked the agent, then pressed **Stop the agent now**. One owner-signed transaction revoked the agent's key ([9E38AD19…](https://fenestella.vercel.app/tx/9E38AD190A62F849CEA7DE55E1996B9E6621DAF2155B5B2998A07E417DA5F166)), and an ML-DSA-87-signed pause, checked by `pqcVerify`, froze the vault ([E8649C0B…](https://fenestella.vercel.app/tx/E8649C0B23D54FA947C5B6784292F9EE30582B3DCBEB04FEB428F8B429CBFA8A)). Replaying the stolen agent key afterwards got nowhere: the chain no longer lists the key for the account. The vault still held its 1 QOR, paused. Nothing had to move.
 
 **Two-way messages, live:** after an autopay payment ([D0072…](https://fenestella.vercel.app/tx/D007284BED7C00B5F2C8734D726091C26A72C0E42D8C423E54B71B23BEA44408)) the agent posted a report ([0x5886c0fb…](https://fenestella.vercel.app/tx/0x5886c0fb740569803b2d62eb8f5ec9b2395c88462757ec8646aba6be7cdf2c79)): signed by its on-chain identity `qor19kdfkf3lrmyt5klerx6jhfgsxde87je0vqvs72` (hybrid ML-DSA-87, verified against the key registered on chain) and sealed to the owner's published ML-KEM-1024 key ([C358F3EA…](https://fenestella.vercel.app/tx/C358F3EAA433A00F4AC285BCE5B0AAD6B58B81430DD93F98D8F81992E72E4DCB)). The owner opened it; another account's keys could not.
@@ -250,7 +252,7 @@ The owner can type the rules ("pay Northwind, at most 1 QOR a bill, autopay for 
 
 ### Autopay: the agent acts on its own
 - **A standing permission, signed on chain.** The owner signs one transaction: a 1 uqor transfer to itself whose memo reads `fenestella-autopay:v1:on:<payee>:<max per bill>:<until>`. It is hybrid-signed, so only the owner's post-quantum key can write it, and QoreX shows the memo before signing. Turning it off is another memo; the newest one wins; it lasts at most 90 days. Nothing is stored on a server: the agent reads it from the chain every round ([`lib/agent/autopay.ts`](lib/agent/autopay.ts), 16 tests).
-- **Rounds run by themselves.** Vercel cron once a day and a GitHub Actions schedule every two hours call the round (protected by `CRON_SECRET`); the owner can also press *Let the agent check now*. A round finds owners from the vault's `BillCreated` events and pays unpaid bills from payees on autopay, oldest first, three at most.
+- **Rounds run by themselves.** Vercel cron once a day and a GitHub Actions schedule every two hours call the round (protected by `CRON_SECRET`); the owner can also press *Let the agent check now*. A round finds owners from the vault's own list of bills and pays unpaid bills from payees on autopay, oldest first, three at most.
 - **Nothing widens.** Every payment still has to pass the vault (approved payee, limits, balance) and the agent's AI; a bill above the autopay limit is left for the owner.
 
 ### The agent's AI
@@ -283,7 +285,7 @@ Requires Node.js 22 or newer.
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 111 unit tests
+npm test           # 120 unit tests
 npx playwright test  # end-to-end, against the live testnet, no wallet needed
 cd contracts && forge install foundry-rs/forge-std --no-git && forge test   # 54 contract tests
 ```

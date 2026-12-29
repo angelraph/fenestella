@@ -9,13 +9,15 @@ import deployments from "../../deployments.testnet.json";
 import { readAccount } from "../chain/read";
 import { executionFailures, fetchTx, listTxsBySender, waitForTx } from "../chain/tx";
 import { fromHex, toBech32 } from "@cosmjs/encoding";
+import { unstable_cache } from "next/cache";
 import { activeAutopays, type Autopay } from "./autopay";
 import { postReport, type AgentReport } from "./reports";
 import { closeWindowMessage, openWindowMessage } from "../messages";
 import { NETWORKS } from "../networks";
 import { LocalSigner } from "../signer/local";
 import { agentAddress, agentExecuteEvm, agentLinkProof, AQOR_PER_UQOR } from "./leash";
-import { adminCalldata, NATIVE, PAY_BILL_SELECTOR, payBillCalldata, VAULT, VAULT_ABI, VAULT_FROM_BLOCK, type VaultAdmin, type VaultView } from "./vault";
+import { allFacts, BILL_PAGE, billsOfOwner, readFacts, vaultReader } from "./bills";
+import { adminCalldata, NATIVE, PAY_BILL_SELECTOR, payBillCalldata, VAULT, VAULT_ABI, type VaultAdmin, type VaultView } from "./vault";
 import { MandateError, openMandate, verifyAnchor, type MandateTerms } from "./mandate";
 import { aiModel, aiReady, reviewInvoice, secondOpinion } from "./ai";
 import { uqorToQor } from "../format";
@@ -40,7 +42,8 @@ const chain = {
   nativeCurrency: { name: "QOR", symbol: "QOR", decimals: 18 },
   rpcUrls: { default: { http: [net.evmRpc] } },
 } as const;
-const publicClient = createPublicClient({ chain, transport: http(net.evmRpc) });
+/** Reads go out in groups and are asked again when the testnet is busy. Transactions use their own client. */
+const publicClient = createPublicClient({ chain, transport: http(net.evmRpc, { batch: { batchSize: BILL_PAGE, wait: 5 }, retryCount: 5, retryDelay: 300, timeout: 15_000 }) });
 
 function secret(env: string, file: string): string {
   const v = process.env[env]?.trim();
@@ -145,48 +148,22 @@ export interface BillView {
   paid: boolean;
 }
 
-const BILLS_FROM_BLOCK = VAULT_FROM_BLOCK;
-/** The testnet RPC answers eth_getLogs for at most 10,000 blocks at a time. */
-const LOG_SPAN = 10_000n;
-const BILL_CREATED = parseAbiItem(
-  "event BillCreated(uint256 indexed id, address indexed owner, address indexed payee, address token, uint256 amount, bytes32 memoHash)",
-);
-/** Per payer: the bill ids already found, and the last block scanned. */
-const billIndex = new Map<string, { scannedTo: bigint; ids: Set<bigint> }>();
+const reader = vaultReader(publicClient);
+/** Full pages of bills never change, so they are kept across requests and deployments. */
+const cachedPage = unstable_cache((from: number, to: number) => readFacts(reader, from, to), ["agent-vault-bills", VAULT]);
+/** Outside a Next.js request (the scripts) there is no cache: read the chain. */
+const fullPage = (from: number, to: number) => cachedPage(from, to).catch(() => readFacts(reader, from, to));
 
 /**
- * Every bill addressed to `ownerEvm` in the AgentVault, newest first, found
- * through the `BillCreated` events filtered by the indexed owner. Anyone may post a bill
- * to anyone, so the list cannot rely on the newest N bills of the contract: a
- * flood of bills to other people would push the owner's out of view.
+ * Every bill addressed to `ownerEvm` in the AgentVault, newest first. Anyone
+ * may post a bill to anyone, so this reads all of them and keeps the owner's:
+ * a flood of bills to other people cannot push the owner's out of view.
  */
 export async function billsFor(ownerEvm: string): Promise<BillView[]> {
-  const payer = ownerEvm.toLowerCase() as Hex;
-  const head = await publicClient.getBlockNumber();
-  const known = billIndex.get(payer) ?? { scannedTo: BILLS_FROM_BLOCK - 1n, ids: new Set<bigint>() };
-  const spans: [bigint, bigint][] = [];
-  for (let from = known.scannedTo + 1n; from <= head; from += LOG_SPAN) {
-    spans.push([from, from + LOG_SPAN - 1n < head ? from + LOG_SPAN - 1n : head]);
-  }
-  for (let i = 0; i < spans.length; i += 8) {
-    const batch = await Promise.all(
-      spans.slice(i, i + 8).map(([fromBlock, toBlock]) =>
-        publicClient.getLogs({ address: VAULT, event: BILL_CREATED, args: { owner: payer }, fromBlock, toBlock }),
-      ),
-    );
-    for (const logs of batch) for (const l of logs) if (l.args.id !== undefined) known.ids.add(l.args.id);
-  }
-  known.scannedTo = head;
-  billIndex.set(payer, known);
-
-  const ids = [...known.ids].sort((a, b) => (a < b ? 1 : -1));
-  const bills = await Promise.all(
-    ids.map((id) => publicClient.readContract({ address: VAULT, abi: VAULT_ABI, functionName: "billOf", args: [id] })),
-  );
-  return bills.map((b, i) => ({
-    id: ids[i].toString(),
-    payee: b.payee.toLowerCase(),
-    payer: b.owner.toLowerCase(),
+  return (await billsOfOwner(reader, ownerEvm, fullPage)).map((b) => ({
+    id: b.id,
+    payee: b.payee,
+    payer: b.owner,
     amountUqor: (b.amount / AQOR_PER_UQOR).toString(),
     paid: b.paid,
   }));
@@ -654,23 +631,16 @@ export async function runAutopay(owner: string, trigger: "owner" | "schedule"): 
   return steps;
 }
 
-/** Every owner with an unpaid bill in the vault, as qor1 addresses (from the BillCreated events). */
-async function ownersWithUnpaidBills(): Promise<string[]> {
-  const head = await publicClient.getBlockNumber();
-  const owners = new Set<string>();
-  for (let from = VAULT_FROM_BLOCK; from <= head; from += LOG_SPAN * 8n) {
-    const spans: [bigint, bigint][] = [];
-    for (let f = from; f <= head && f < from + LOG_SPAN * 8n; f += LOG_SPAN) spans.push([f, f + LOG_SPAN - 1n < head ? f + LOG_SPAN - 1n : head]);
-    const batch = await Promise.all(spans.map(([fromBlock, toBlock]) => publicClient.getLogs({ address: VAULT, event: BILL_CREATED, fromBlock, toBlock })));
-    for (const logs of batch) for (const l of logs) if (l.args.owner) owners.add(l.args.owner.toLowerCase());
-  }
+/** Every owner with a bill in the vault, as qor1 addresses, oldest first. */
+async function ownersWithBills(): Promise<string[]> {
+  const owners = new Set((await allFacts(reader, fullPage)).map((f) => f.owner));
   return [...owners].map((evm) => toBech32("qor", fromHex(evm.slice(2))));
 }
 
 /** The scheduled round: every owner with unpaid bills, at most ten owners a round. */
 export async function runAutopayAll(): Promise<{ owner: string; steps: Step[] }[]> {
   const out: { owner: string; steps: Step[] }[] = [];
-  for (const owner of (await ownersWithUnpaidBills()).slice(0, 10)) {
+  for (const owner of (await ownersWithBills()).slice(0, 10)) {
     const autopays = await autopaysOf(owner).catch(() => []);
     if (autopays.length === 0) continue;
     out.push({ owner, steps: await runAutopay(owner, "schedule") });

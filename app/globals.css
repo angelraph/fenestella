@@ -361,7 +361,8 @@ dialog.picker::backdrop { background: rgba(3, 4, 4, 0.72); backdrop-filter: blur
 [data-level="unknown"] { --lv: var(--unknown); }
 .radar-bar span, .radar-legend i { background: var(--lv); }
 .radar-trend { width: 100%; max-width: 520px; height: 90px; color: var(--breach); }
-@media (max-width: 860px) { .radar-stats { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 860px) { .radar-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .radar-stat .v { font-size: 1.55rem; overflow-wrap: anywhere; } }
 
 /* Attack lab */
 .lab-score { display: grid; grid-template-columns: auto auto 1fr; gap: 34px; align-items: center; }
